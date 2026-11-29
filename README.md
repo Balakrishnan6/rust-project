@@ -1,14 +1,16 @@
 # Laptop Usage Tracker
 
-A Windows desktop app that tracks which foreground applications are in use, how long they are used, and periodic CPU, memory, battery, disk, and network statistics. It also records basic device and Windows details. Data is saved to PostgreSQL. Tracking runs only while the app is open.
+A Windows desktop app for monitoring laptop usage. It creates a session while open, tracks foreground app time and system metrics, optionally records active website domains through a Chrome/Edge extension, and provides a PostgreSQL-backed to-do list.
 
-The tracker stores executable names and durations, not window titles or app contents. It does not record keystrokes, screenshots, browser history, or network destinations.
+The interface has Dashboard, Apps, Websites, Sessions, Raw Events, To-do, and Settings pages. Settings let you choose a dark/light theme and accent color.
+
+The tracker records app executable names and website domains only. It does not collect keystrokes, screenshots, window titles, URL paths, search text, page contents, browser history, or network destinations. Idle time is excluded from app usage.
 
 ## Requirements
 
 * Windows 10 or later
 * Python 3.10+
-* A PostgreSQL server and an existing database
+* A running PostgreSQL server and an existing database
 
 ## Install and run
 
@@ -20,20 +22,25 @@ $env:TRACKER_DATABASE_URL = "postgresql://username:password@localhost:5432/lapto
 python desktop_app.py
 ```
 
-Replace the connection values with your PostgreSQL username, password, host, port, and database name. The app creates its tables on first connection. Keep the connection string in an environment variable; do not add it to source files.
+Replace the connection values with your PostgreSQL username, password, host, port, and database name. Keep the connection string in an environment variable; do not commit it. The app creates the required tables and indexes on first connection.
 
-To keep the setting for future PowerShell sessions, use Windows **Environment Variables** to add `TRACKER_DATABASE_URL` as a user variable, then reopen PowerShell.
+## Track website domains
 
-## Collected data
+The browser extension is optional. While the desktop app is open and connected, it receives the active tab's hostname only.
 
-* Foreground process executable name and accumulated seconds, grouped by device and local calendar day. Idle time is excluded.
-* CPU and memory utilization and memory totals.
-* Battery percentage and charging state, when the device reports them.
-* System-drive used and total space.
-* Network bytes sent and received between samples. No addresses, hosts, or packet contents are stored.
-* Hostname and basic OS / processor information.
+* Chrome: open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select `browser_extension`.
+* Edge: open `edge://extensions`, enable **Developer mode**, choose **Load unpacked**, and select `browser_extension`.
 
-System metrics are sampled once per minute. App usage is polled while the desktop app is running and periodically written to PostgreSQL.
+The extension sends to the desktop app's loopback-only bridge at `127.0.0.1:8765`. It does not send full URLs or page content. See [browser_extension/README.md](./browser_extension/README.md).
+
+## Features
+
+* Foreground application durations, grouped by device and local day.
+* CPU, memory, battery, disk, and network byte totals; system metrics are sampled once per minute.
+* Automatic sessions with start/end records and an activity-event timeline.
+* Website-domain visit counts when the extension is installed.
+* PostgreSQL-backed to-do list with todo, in-progress, and done statuses.
+* Locally saved appearance preferences; passwords and database connection strings are not saved by the app.
 
 ## Tests
 

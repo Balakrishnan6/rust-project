@@ -1,18 +1,23 @@
 import os
+import queue
 import threading
 import time
 import tkinter as tk
 from datetime import date
-from tkinter import ttk
+from pathlib import Path
+from tkinter import colorchooser, ttk
 
+from browser_bridge import BrowserBridge
 from database import TrackerDatabase, connect_database, get_database_url
 from monitor import device_details, foreground_application, sample_system_metrics
+from settings import load_preferences, save_preferences
 
 
+ROOT = Path(__file__).resolve().parent
 POLL_SECONDS = 2
 APP_USAGE_FLUSH_SECONDS = 15
 SYSTEM_SAMPLE_SECONDS = 60
-SUMMARY_REFRESH_SECONDS = 15
+VIEW_REFRESH_SECONDS = 5
 
 
 def format_duration(seconds):
@@ -34,15 +39,35 @@ def format_bytes(value):
     return "0 B"
 
 
+def format_timestamp(value):
+    if value is None:
+        return "Active"
+    if value.tzinfo is not None:
+        value = value.astimezone()
+    return value.strftime("%Y-%m-%d %H:%M")
+
+
 class MonitoringWorker(threading.Thread):
     def __init__(self, database_url, on_update):
         super().__init__(name="usage-monitor", daemon=True)
         self.database_url = database_url
         self.on_update = on_update
         self.stop_event = threading.Event()
+        self.session_ready = threading.Event()
+        self.commands = queue.Queue()
+        self.session_id = None
 
     def stop(self):
         self.stop_event.set()
+
+    def submit_command(self, command, *args):
+        if not self.session_ready.is_set():
+            return False
+        self.commands.put((command, args))
+        return True
+
+    def record_browser_domain(self, domain):
+        return self.submit_command("website_visit", domain)
 
     def _notify(self, event):
         self.on_update(event)
@@ -64,30 +89,39 @@ class MonitoringWorker(threading.Thread):
         database = TrackerDatabase(connection)
         database.initialize()
         device = device_details()
-        database.upsert_device(device)
-        connection.commit()
-        self._notify({"type": "status", "message": "Connected to PostgreSQL · tracking while app is open"})
-
         device_id = device["device_id"]
+        database.upsert_device(device)
+        database.interrupt_open_sessions(device_id)
+        session_id = database.start_session(device_id)
+        self.session_id = session_id
+        connection.commit()
+        self.session_ready.set()
+        self._notify({
+            "type": "status",
+            "message": "Connected · session started · tracking while app is open",
+        })
+
         pending_usage = {}
         previous_app = None
         previous_tick = time.monotonic()
         last_usage_flush = previous_tick
         last_sample_at = 0.0
-        last_summary_at = 0.0
+        last_view_refresh = 0.0
         previous_network = None
         sent_since_sample = 0
         received_since_sample = 0
         latest_metrics = None
-        latest_summary = None
 
         try:
+            view_data = self._read_view_data(database, device_id)
             while not self.stop_event.is_set():
                 now = time.monotonic()
                 app_name = foreground_application()
                 elapsed = max(0.0, min(now - previous_tick, POLL_SECONDS * 1.5))
                 if previous_app and elapsed:
                     pending_usage[previous_app] = pending_usage.get(previous_app, 0.0) + elapsed
+                if app_name != previous_app and app_name:
+                    database.add_event(device_id, session_id, "app_changed", app_name=app_name)
                 previous_app = app_name
                 previous_tick = now
 
@@ -101,11 +135,13 @@ class MonitoringWorker(threading.Thread):
                     received_since_sample += max(0, counters[1] - previous_network[1])
                 previous_network = counters
 
+                changed = self._process_commands(database, device_id, session_id)
                 if now - last_usage_flush >= APP_USAGE_FLUSH_SECONDS:
                     for name, duration in pending_usage.items():
                         database.add_app_usage(device_id, date.today(), name, duration)
                     pending_usage.clear()
                     last_usage_flush = now
+                    changed = True
 
                 if now - last_sample_at >= SYSTEM_SAMPLE_SECONDS:
                     database.add_system_sample(
@@ -118,24 +154,33 @@ class MonitoringWorker(threading.Thread):
                     sent_since_sample = 0
                     received_since_sample = 0
                     last_sample_at = now
+                    changed = True
 
-                if now - last_usage_flush < POLL_SECONDS and now - last_summary_at >= SUMMARY_REFRESH_SECONDS:
+                if changed:
                     connection.commit()
-                    latest_summary = database.daily_summary(device_id, date.today())
-                    last_summary_at = now
+                refresh_views = False
+                if now - last_view_refresh >= VIEW_REFRESH_SECONDS:
+                    connection.commit()
+                    view_data = self._read_view_data(database, device_id)
+                    last_view_refresh = now
+                    refresh_views = True
 
                 self._notify({
-                    "type": "update",
+                    "type": "snapshot",
                     "active_app": app_name,
                     "metrics": latest_metrics,
-                    "summary": latest_summary,
+                    "view": view_data,
+                    "refresh_views": refresh_views,
                     "device": device,
+                    "session_id": session_id,
                 })
                 self.stop_event.wait(POLL_SECONDS)
         finally:
+            self.session_ready.clear()
             final_elapsed = max(0.0, min(time.monotonic() - previous_tick, POLL_SECONDS * 1.5))
             if previous_app and final_elapsed:
                 pending_usage[previous_app] = pending_usage.get(previous_app, 0.0) + final_elapsed
+            self._process_commands(database, device_id, session_id)
             for name, duration in pending_usage.items():
                 database.add_app_usage(device_id, date.today(), name, duration)
             if latest_metrics is not None:
@@ -146,101 +191,436 @@ class MonitoringWorker(threading.Thread):
                     received_since_sample,
                     date.today(),
                 )
+            database.end_session(device_id, session_id)
             connection.commit()
+            self.session_id = None
+
+    def _process_commands(self, database, device_id, session_id):
+        changed = False
+        while True:
+            try:
+                command, args = self.commands.get_nowait()
+            except queue.Empty:
+                return changed
+
+            try:
+                if command == "website_visit":
+                    database.add_event(
+                        device_id, session_id, "website_visit", domain=args[0]
+                    )
+                elif command == "create_task":
+                    database.create_task(device_id, args[0], args[1])
+                elif command == "update_task":
+                    database.update_task_status(device_id, args[0], args[1])
+                elif command == "delete_task":
+                    database.delete_task(device_id, args[0])
+                else:
+                    raise ValueError("Unsupported tracker command")
+                changed = True
+            except ValueError as error:
+                self._notify({"type": "command_error", "message": str(error)})
+
+    @staticmethod
+    def _read_view_data(database, device_id):
+        today = date.today()
+        return {
+            "summary": database.daily_summary(device_id, today),
+            "apps": database.app_usage_today(device_id, today),
+            "websites": database.website_usage_today(device_id, today),
+            "sessions": database.recent_sessions(device_id),
+            "events": database.recent_events(device_id),
+            "tasks": database.list_tasks(device_id),
+        }
 
 
 class LaptopUsageApp:
     def __init__(self, root):
         self.root = root
         self.worker = None
+        self.bridge = None
+        self.bridge_error = ""
+        self.preferences = load_preferences()
+        self.style = ttk.Style()
+        self.style.theme_use("clam")
         self.root.title("Laptop Usage Tracker")
-        self.root.geometry("940x690")
-        self.root.minsize(760, 580)
-        self.root.configure(bg="#f4f6fb")
-        self._configure_styles()
+        self.root.geometry("1120x790")
+        self.root.minsize(900, 650)
         self._build_ui()
+        self._apply_theme()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        try:
+            self.bridge = BrowserBridge(self._record_browser_domain)
+            self.bridge.start()
+        except OSError as error:
+            self.bridge_error = "Browser event bridge could not start: {}".format(error)
         self.start_monitoring()
-
-    def _configure_styles(self):
-        style = ttk.Style()
-        style.configure("Treeview", rowheight=29, font=("Segoe UI", 10), borderwidth=0)
-        style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
-        style.configure("TButton", font=("Segoe UI", 9), padding=(12, 7))
+        if self.bridge_error:
+            self.message_label.configure(text=self.bridge_error)
 
     def _build_ui(self):
-        shell = tk.Frame(self.root, bg="#f4f6fb", padx=28, pady=22)
-        shell.pack(fill="both", expand=True)
-
-        header = tk.Frame(shell, bg="#f4f6fb")
-        header.pack(fill="x")
-        tk.Label(
-            header, text="Laptop Usage", bg="#f4f6fb", fg="#20283a",
-            font=("Segoe UI", 23, "bold"),
-        ).pack(side="left")
-        self.status_label = tk.Label(
-            header, text="Connecting…", bg="#f4f6fb", fg="#788196",
-            font=("Segoe UI", 9),
+        self.shell = ttk.Frame(self.root, padding=(22, 18))
+        self.shell.pack(fill="both", expand=True)
+        header = ttk.Frame(self.shell)
+        header.pack(fill="x", pady=(0, 14))
+        title_block = ttk.Frame(header)
+        title_block.pack(side="left")
+        ttk.Label(title_block, text="Laptop Usage", style="Title.TLabel").pack(anchor="w")
+        self.subtitle_label = ttk.Label(
+            title_block, text="Your activity, organized in one place", style="Muted.TLabel"
         )
-        self.status_label.pack(side="right", pady=(8, 0))
-        self.device_label = tk.Label(
-            shell, text="Tracking starts only while this app is open.",
-            bg="#f4f6fb", fg="#788196", font=("Segoe UI", 10),
-        )
-        self.device_label.pack(anchor="w", pady=(2, 17))
+        self.subtitle_label.pack(anchor="w", pady=(3, 0))
+        self.status_label = ttk.Label(header, text="Starting…", style="Status.TLabel")
+        self.status_label.pack(side="right", pady=(6, 0))
 
-        cards = tk.Frame(shell, bg="#f4f6fb")
-        cards.pack(fill="x")
+        self.notebook = ttk.Notebook(self.shell)
+        self.notebook.pack(fill="both", expand=True)
+        self.pages = {}
+        self.pages["Dashboard"] = ttk.Frame(self.notebook, padding=16)
+        self.pages["Apps"] = ttk.Frame(self.notebook, padding=16)
+        self.pages["Websites"] = ttk.Frame(self.notebook, padding=16)
+        self.pages["Sessions"] = ttk.Frame(self.notebook, padding=16)
+        self.pages["Raw Events"] = ttk.Frame(self.notebook, padding=16)
+        self.pages["To-do"] = ttk.Frame(self.notebook, padding=16)
+        self.pages["Settings"] = ttk.Frame(self.notebook, padding=16)
+        for name, page in self.pages.items():
+            self.notebook.add(page, text=name)
+
+        self._build_dashboard()
+        self._build_apps_page()
+        self._build_websites_page()
+        self._build_sessions_page()
+        self._build_events_page()
+        self._build_tasks_page()
+        self._build_settings_page()
+        self.message_label = ttk.Label(self.shell, text="", style="Error.TLabel")
+        self.message_label.pack(fill="x", pady=(10, 0))
+
+    def _build_dashboard(self):
+        page = self.pages["Dashboard"]
+        self.session_label = ttk.Label(page, text="Session: waiting for database", style="Accent.TLabel")
+        self.session_label.pack(anchor="w", pady=(0, 12))
+        self.device_label = ttk.Label(page, text="Device details appear after connecting.", style="Muted.TLabel")
+        self.device_label.pack(anchor="w", pady=(0, 14))
+
+        self.summary_labels = {}
+        summary_row = ttk.Frame(page)
+        summary_row.pack(fill="x", pady=(0, 12))
+        for index, (key, title) in enumerate((
+            ("app_time", "APP TIME TODAY"),
+            ("web_visits", "WEBSITE VISITS"),
+            ("open_tasks", "OPEN TO-DOS"),
+        )):
+            card = self._metric_card(summary_row, title, "—")
+            card.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else 8, 0))
+            summary_row.columnconfigure(index, weight=1)
+            self.summary_labels[key] = card.value_label
+
+        metrics_row = ttk.Frame(page)
+        metrics_row.pack(fill="x", pady=(0, 16))
         self.metric_labels = {}
-        for key, title in (
+        for index, (key, title) in enumerate((
             ("cpu", "CPU"),
             ("memory", "MEMORY"),
             ("battery", "BATTERY"),
             ("disk", "DISK"),
             ("network", "NETWORK TODAY"),
-        ):
-            card = tk.Frame(cards, bg="white", padx=14, pady=12, highlightbackground="#e7eaf1", highlightthickness=1)
-            card.pack(side="left", fill="both", expand=True, padx=(0, 8))
-            tk.Label(card, text=title, bg="white", fg="#8a93a5", font=("Segoe UI", 8, "bold")).pack(anchor="w")
-            value = tk.Label(card, text="—", bg="white", fg="#263149", font=("Segoe UI", 16, "bold"))
-            value.pack(anchor="w", pady=(8, 0))
-            self.metric_labels[key] = value
-        self.metric_labels["network"].master.pack_configure(padx=(0, 0))
+        )):
+            card = self._metric_card(metrics_row, title, "—")
+            card.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else 8, 0))
+            metrics_row.columnconfigure(index, weight=1)
+            self.metric_labels[key] = card.value_label
 
-        active = tk.Frame(shell, bg="#eaf0ff", padx=16, pady=13)
-        active.pack(fill="x", pady=(17, 18))
-        tk.Label(active, text="ACTIVE APP", bg="#eaf0ff", fg="#687cae", font=("Segoe UI", 8, "bold")).pack(anchor="w")
-        self.active_label = tk.Label(active, text="Waiting for activity…", bg="#eaf0ff", fg="#243a70", font=("Segoe UI", 12, "bold"))
-        self.active_label.pack(anchor="w", pady=(5, 0))
+        ttk.Label(page, text="Latest activity", style="Section.TLabel").pack(anchor="w", pady=(4, 8))
+        self.dashboard_events = self._make_tree(
+            page,
+            (("time", "TIME", 170), ("event", "EVENT", 180), ("subject", "APP / DOMAIN", 430)),
+            height=9,
+        )
 
-        table_header = tk.Frame(shell, bg="#f4f6fb")
-        table_header.pack(fill="x", pady=(0, 8))
-        tk.Label(table_header, text="App usage today", bg="#f4f6fb", fg="#20283a", font=("Segoe UI", 14, "bold")).pack(side="left")
-        self.total_usage_label = tk.Label(table_header, text="0m total", bg="#f4f6fb", fg="#788196", font=("Segoe UI", 9))
-        self.total_usage_label.pack(side="right", pady=(4, 0))
+    def _build_apps_page(self):
+        page = self.pages["Apps"]
+        ttk.Label(page, text="Application usage", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(
+            page, text="Foreground application time for today. Idle periods are excluded.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(4, 12))
+        self.apps_tree = self._make_tree(
+            page,
+            (("app", "APPLICATION", 560), ("time", "TIME USED TODAY", 220)),
+        )
 
-        table_frame = tk.Frame(shell, bg="white", highlightbackground="#e7eaf1", highlightthickness=1)
-        table_frame.pack(fill="both", expand=True)
-        self.app_table = ttk.Treeview(table_frame, columns=("application", "duration"), show="headings")
-        self.app_table.heading("application", text="APPLICATION")
-        self.app_table.heading("duration", text="TIME USED")
-        self.app_table.column("application", anchor="w", width=580)
-        self.app_table.column("duration", anchor="e", width=160)
-        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.app_table.yview)
-        self.app_table.configure(yscrollcommand=scrollbar.set)
-        self.app_table.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
-        scrollbar.pack(side="right", fill="y", padx=(0, 8), pady=8)
+    def _build_websites_page(self):
+        page = self.pages["Websites"]
+        ttk.Label(page, text="Website domains", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(
+            page,
+            text="Install the Chrome/Edge extension in Settings. It records active tab domains only — never paths, searches, or page contents.",
+            style="Muted.TLabel",
+            wraplength=900,
+        ).pack(anchor="w", pady=(4, 12))
+        self.websites_tree = self._make_tree(
+            page,
+            (("domain", "DOMAIN", 480), ("visits", "VISITS TODAY", 140), ("last_seen", "LAST SEEN", 230)),
+        )
 
-        self.message_label = tk.Label(shell, text="", bg="#f4f6fb", fg="#b24a45", font=("Segoe UI", 9), anchor="w", justify="left")
-        self.message_label.pack(fill="x", pady=(9, 0))
-        footer = tk.Frame(shell, bg="#f4f6fb")
-        footer.pack(fill="x", pady=(8, 0))
-        tk.Label(
-            footer,
-            text="Only executable names and device metrics are stored. No screenshots, keystrokes, or window titles.",
-            bg="#f4f6fb", fg="#929aab", font=("Segoe UI", 8),
-        ).pack(side="left")
-        ttk.Button(footer, text="Retry connection", command=self.start_monitoring).pack(side="right")
+    def _build_sessions_page(self):
+        page = self.pages["Sessions"]
+        ttk.Label(page, text="Tracking sessions", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(
+            page, text="A session starts when the desktop app opens and ends when you close it.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(4, 12))
+        self.sessions_tree = self._make_tree(
+            page,
+            (
+                ("id", "SESSION", 150),
+                ("started", "STARTED", 180),
+                ("ended", "ENDED", 180),
+                ("status", "STATUS", 120),
+                ("duration", "DURATION", 130),
+            ),
+        )
+
+    def _build_events_page(self):
+        page = self.pages["Raw Events"]
+        ttk.Label(page, text="Raw activity events", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(
+            page, text="Recent session, app-switch, and domain-visit events. No window titles or page text are collected.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(4, 12))
+        self.events_tree = self._make_tree(
+            page,
+            (("time", "TIME", 190), ("event", "EVENT TYPE", 190), ("subject", "APP / DOMAIN", 480)),
+        )
+
+    def _build_tasks_page(self):
+        page = self.pages["To-do"]
+        ttk.Label(page, text="Personal to-do list", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(page, text="Tasks are stored in the connected PostgreSQL database.", style="Muted.TLabel").pack(
+            anchor="w", pady=(4, 12)
+        )
+
+        form = ttk.Frame(page, style="Card.TFrame", padding=12)
+        form.pack(fill="x", pady=(0, 12))
+        ttk.Label(form, text="Task title").grid(row=0, column=0, sticky="w")
+        ttk.Label(form, text="Details (optional)").grid(row=0, column=1, sticky="w", padx=(12, 0))
+        self.task_title = tk.StringVar()
+        self.task_description = tk.StringVar()
+        ttk.Entry(form, textvariable=self.task_title, width=34).grid(row=1, column=0, sticky="ew", pady=(5, 0))
+        ttk.Entry(form, textvariable=self.task_description, width=54).grid(
+            row=1, column=1, sticky="ew", padx=(12, 0), pady=(5, 0)
+        )
+        ttk.Button(form, text="Add task", style="Accent.TButton", command=self._create_task).grid(
+            row=1, column=2, padx=(12, 0), pady=(5, 0)
+        )
+        form.columnconfigure(0, weight=1)
+        form.columnconfigure(1, weight=2)
+
+        self.tasks_tree = self._make_tree(
+            page,
+            (
+                ("id", "ID", 70),
+                ("title", "TASK", 260),
+                ("description", "DETAILS", 320),
+                ("status", "STATUS", 110),
+                ("created", "CREATED", 160),
+            ),
+        )
+        self.tasks_tree.bind("<<TreeviewSelect>>", self._select_task)
+        controls = ttk.Frame(page)
+        controls.pack(fill="x", pady=(10, 0))
+        ttk.Label(controls, text="Selected task status:").pack(side="left")
+        self.task_status = tk.StringVar(value="todo")
+        ttk.Combobox(
+            controls,
+            textvariable=self.task_status,
+            values=("todo", "in_progress", "done"),
+            state="readonly",
+            width=16,
+        ).pack(side="left", padx=(8, 10))
+        ttk.Button(controls, text="Update status", command=self._update_task).pack(side="left")
+        ttk.Button(controls, text="Delete task", command=self._delete_task).pack(side="left", padx=(8, 0))
+
+    def _build_settings_page(self):
+        page = self.pages["Settings"]
+        ttk.Label(page, text="Appearance & integrations", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(
+            page,
+            text="Choose a dark or light surface, then set the accent color used across the app.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(4, 16))
+
+        appearance = ttk.Frame(page, style="Card.TFrame", padding=16)
+        appearance.pack(fill="x", pady=(0, 14))
+        ttk.Label(appearance, text="Theme").grid(row=0, column=0, sticky="w")
+        self.theme_value = tk.StringVar(value=self.preferences["theme"])
+        theme_picker = ttk.Combobox(
+            appearance,
+            textvariable=self.theme_value,
+            values=("dark", "light"),
+            state="readonly",
+            width=14,
+        )
+        theme_picker.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        theme_picker.bind("<<ComboboxSelected>>", self._change_theme)
+        ttk.Label(appearance, text="Accent color").grid(row=0, column=1, sticky="w", padx=(28, 0))
+        self.accent_label = ttk.Label(
+            appearance, text=self.preferences["accent"], style="Accent.TLabel"
+        )
+        self.accent_label.grid(row=1, column=1, sticky="w", padx=(28, 0), pady=(6, 0))
+        ttk.Button(appearance, text="Choose color…", command=self._choose_accent).grid(
+            row=1, column=2, padx=(12, 0), pady=(6, 0)
+        )
+
+        integration = ttk.Frame(page, style="Card.TFrame", padding=16)
+        integration.pack(fill="x")
+        ttk.Label(integration, text="Chrome / Edge website-domain extension", style="Section.TLabel").pack(
+            anchor="w"
+        )
+        ttk.Label(
+            integration,
+            text="1. Start the desktop app.  2. Open chrome://extensions or edge://extensions.  "
+                 "3. Enable Developer mode → Load unpacked → select the browser_extension folder.",
+            style="Muted.TLabel",
+            wraplength=850,
+        ).pack(anchor="w", pady=(8, 10))
+        ttk.Label(
+            integration,
+            text="Local bridge: 127.0.0.1:8765 · domain names only · events are accepted only during a session.",
+            style="Accent.TLabel",
+        ).pack(anchor="w")
+        ttk.Button(
+            integration,
+            text="Open extension folder",
+            command=self._open_extension_folder,
+        ).pack(anchor="w", pady=(12, 0))
+
+    def _metric_card(self, parent, title, initial):
+        card = ttk.Frame(parent, style="Card.TFrame", padding=(12, 11))
+        ttk.Label(card, text=title, style="CardTitle.TLabel").pack(anchor="w")
+        card.value_label = ttk.Label(card, text=initial, style="CardValue.TLabel")
+        card.value_label.pack(anchor="w", pady=(7, 0))
+        return card
+
+    def _make_tree(self, parent, columns, height=16):
+        tree = ttk.Treeview(
+            parent,
+            columns=tuple(column[0] for column in columns),
+            show="headings",
+            height=height,
+        )
+        for key, title, width in columns:
+            tree.heading(key, text=title)
+            tree.column(key, width=width, minwidth=60, anchor="w", stretch=True)
+        scrollbar = ttk.Scrollbar(parent, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+        tree.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        return tree
+
+    def _apply_theme(self):
+        if self.preferences["theme"] == "dark":
+            colors = {
+                "background": "#0b1019",
+                "panel": "#151d2b",
+                "input": "#101725",
+                "text": "#e9effa",
+                "muted": "#9ba9be",
+                "border": "#2a3548",
+            }
+        else:
+            colors = {
+                "background": "#f2f5fa",
+                "panel": "#ffffff",
+                "input": "#ffffff",
+                "text": "#202b3d",
+                "muted": "#718096",
+                "border": "#dce3ed",
+            }
+        accent = self.preferences["accent"]
+        self.root.configure(bg=colors["background"])
+        self.style.configure("TFrame", background=colors["background"])
+        self.style.configure("Card.TFrame", background=colors["panel"])
+        self.style.configure("TLabel", background=colors["background"], foreground=colors["text"], font=("Segoe UI", 10))
+        self.style.configure("Title.TLabel", font=("Segoe UI", 22, "bold"))
+        self.style.configure("Section.TLabel", font=("Segoe UI", 15, "bold"))
+        self.style.configure("Muted.TLabel", foreground=colors["muted"])
+        self.style.configure("Status.TLabel", foreground=accent, font=("Segoe UI", 9, "bold"))
+        self.style.configure("Accent.TLabel", foreground=accent, font=("Segoe UI", 10, "bold"))
+        self.style.configure("Error.TLabel", foreground="#e46d75")
+        self.style.configure("CardTitle.TLabel", background=colors["panel"], foreground=colors["muted"], font=("Segoe UI", 8, "bold"))
+        self.style.configure("CardValue.TLabel", background=colors["panel"], foreground=colors["text"], font=("Segoe UI", 16, "bold"))
+        self.style.configure("TNotebook", background=colors["background"], borderwidth=0)
+        self.style.configure("TNotebook.Tab", background=colors["panel"], foreground=colors["muted"], padding=(13, 9))
+        self.style.map(
+            "TNotebook.Tab",
+            background=[("selected", accent)],
+            foreground=[("selected", "#ffffff")],
+        )
+        self.style.configure("TButton", background=colors["panel"], foreground=colors["text"], padding=(10, 7))
+        self.style.map("TButton", background=[("active", colors["border"])])
+        self.style.configure("Accent.TButton", background=accent, foreground="#ffffff", padding=(10, 7))
+        self.style.map("Accent.TButton", background=[("active", accent)])
+        self.style.configure(
+            "Treeview",
+            background=colors["panel"],
+            fieldbackground=colors["panel"],
+            foreground=colors["text"],
+            rowheight=29,
+            borderwidth=0,
+        )
+        self.style.configure(
+            "Treeview.Heading",
+            background=colors["input"],
+            foreground=colors["muted"],
+            font=("Segoe UI", 9, "bold"),
+        )
+        self.style.map("Treeview", background=[("selected", accent)], foreground=[("selected", "#ffffff")])
+        self.style.configure(
+            "TEntry",
+            fieldbackground=colors["input"],
+            foreground=colors["text"],
+            padding=7,
+        )
+        self.style.configure(
+            "TCombobox",
+            fieldbackground=colors["input"],
+            background=colors["input"],
+            foreground=colors["text"],
+            arrowcolor=colors["text"],
+        )
+
+    def _change_theme(self, _event=None):
+        self.preferences["theme"] = self.theme_value.get()
+        self._save_and_apply_preferences()
+
+    def _choose_accent(self):
+        _rgb, color = colorchooser.askcolor(
+            color=self.preferences["accent"], parent=self.root, title="Choose accent color"
+        )
+        if color:
+            self.preferences["accent"] = color
+            self.accent_label.configure(text=color)
+            self._save_and_apply_preferences()
+
+    def _save_and_apply_preferences(self):
+        try:
+            save_preferences(self.preferences)
+        except (OSError, ValueError, RuntimeError) as error:
+            self.message_label.configure(text="Could not save appearance settings: {}".format(error))
+            return
+        self._apply_theme()
+        self.accent_label.configure(text=self.preferences["accent"])
+        self.message_label.configure(text="Appearance saved.")
+
+    def _open_extension_folder(self):
+        try:
+            os.startfile(str(ROOT / "browser_extension"))
+        except OSError as error:
+            self.message_label.configure(text="Could not open extension folder: {}".format(error))
+
+    def _record_browser_domain(self, domain):
+        return bool(self.worker and self.worker.record_browser_domain(domain))
 
     def start_monitoring(self):
         if self.worker and self.worker.is_alive():
@@ -248,13 +628,13 @@ class LaptopUsageApp:
         try:
             database_url = get_database_url()
         except RuntimeError as error:
-            self.status_label.configure(text="Not connected", fg="#b24a45")
+            self.status_label.configure(text="Database not connected", style="Error.TLabel")
             self.message_label.configure(
                 text="{}\nSet it in PowerShell, close this window, then start the app again.".format(error)
             )
             return
-        self.message_label.configure(text="")
-        self.status_label.configure(text="Connecting to PostgreSQL…", fg="#788196")
+        self.message_label.configure(text=self.bridge_error)
+        self.status_label.configure(text="Connecting to PostgreSQL…", style="Status.TLabel")
         self.worker = MonitoringWorker(database_url, self._queue_event)
         self.worker.start()
 
@@ -266,33 +646,53 @@ class LaptopUsageApp:
 
     def _handle_event(self, event):
         if event["type"] == "error":
-            self.status_label.configure(text="Tracking stopped", fg="#b24a45")
+            self.status_label.configure(text="Tracking stopped", style="Error.TLabel")
             self.message_label.configure(text="Database or monitor error: {}".format(event["message"]))
             return
-        if event["type"] == "status":
-            self.status_label.configure(text=event["message"], fg="#21845f")
+        if event["type"] == "command_error":
+            self.message_label.configure(text=event["message"])
             return
+        if event["type"] == "status":
+            self.status_label.configure(text=event["message"], style="Status.TLabel")
+            self.message_label.configure(text=self.bridge_error)
+            return
+        self._update_snapshot(event)
 
-        metrics = event["metrics"]
-        summary = event["summary"] or {}
-        self.device_label.configure(
-            text="{} · {} {}".format(
-                event["device"]["hostname"],
-                event["device"]["os_name"],
-                event["device"]["os_release"],
+    def _update_snapshot(self, snapshot):
+        metrics = snapshot["metrics"]
+        view = snapshot["view"]
+        summary = view["summary"]
+        self.session_label.configure(
+            text="Session {} · tracking automatically while the app is open".format(
+                snapshot["session_id"][:10]
             )
         )
-        app_name = event["active_app"] or "Idle · not counting app usage"
-        self.active_label.configure(text=app_name)
-
+        self.device_label.configure(
+            text="{} · {} {} · {}".format(
+                snapshot["device"]["hostname"],
+                snapshot["device"]["os_name"],
+                snapshot["device"]["os_release"],
+                snapshot["device"]["processor"],
+            )
+        )
+        self.summary_labels["app_time"].configure(
+            text=format_duration(summary["total_app_seconds"])
+        )
+        self.summary_labels["web_visits"].configure(text=str(summary["website_visits"]))
+        self.summary_labels["open_tasks"].configure(text=str(summary["open_tasks"]))
         self.metric_labels["cpu"].configure(text="{:.0f}%".format(metrics["cpu_percent"]))
-        self.metric_labels["memory"].configure(text="{:.0f}%".format(metrics["memory_percent"]))
+        self.metric_labels["memory"].configure(
+            text="{} · {:.0f}%".format(
+                format_bytes(metrics["memory_used_bytes"]), metrics["memory_percent"]
+            )
+        )
         battery = metrics["battery_percent"]
-        plugged = metrics["battery_plugged"]
         if battery is None:
             battery_text = "N/A"
         else:
-            battery_text = "{:.0f}% {}".format(battery, "· charging" if plugged else "")
+            battery_text = "{:.0f}%{}".format(
+                battery, " · charging" if metrics["battery_plugged"] else ""
+            )
         self.metric_labels["battery"].configure(text=battery_text)
         self.metric_labels["disk"].configure(
             text="{} / {}".format(
@@ -300,25 +700,99 @@ class LaptopUsageApp:
                 format_bytes(metrics["disk_total_bytes"]),
             )
         )
-        sent = summary.get("network_sent_bytes", 0)
-        received = summary.get("network_received_bytes", 0)
-        self.metric_labels["network"].configure(text="↑ {}  ↓ {}".format(format_bytes(sent), format_bytes(received)))
+        self.metric_labels["network"].configure(
+            text="↑ {}  ↓ {}".format(
+                format_bytes(summary["network_sent_bytes"]),
+                format_bytes(summary["network_received_bytes"]),
+            )
+        )
 
-        total_seconds = summary.get("total_app_seconds", 0)
-        self.total_usage_label.configure(text="{} total · RAM {} / {}".format(
-            format_duration(total_seconds),
-            format_bytes(metrics["memory_used_bytes"]),
-            format_bytes(metrics["memory_total_bytes"]),
-        ))
-        for row in self.app_table.get_children():
-            self.app_table.delete(row)
-        for app, seconds in summary.get("apps", []):
-            self.app_table.insert("", "end", values=(app, format_duration(seconds)))
+        if snapshot["refresh_views"]:
+            self._replace_rows(self.apps_tree, [
+                (app, format_duration(seconds)) for app, seconds in view["apps"]
+            ])
+            self._replace_rows(self.websites_tree, [
+                (domain, visits, format_timestamp(last_seen))
+                for domain, visits, last_seen in view["websites"]
+            ])
+            self._replace_rows(self.sessions_tree, [
+                (session_id[:10], format_timestamp(started), format_timestamp(ended), status, format_duration(seconds))
+                for session_id, started, ended, status, seconds in view["sessions"]
+            ])
+            event_rows = [
+                (format_timestamp(occurred), event_type.replace("_", " "), subject)
+                for occurred, event_type, subject in view["events"]
+            ]
+            self._replace_rows(self.events_tree, event_rows)
+            self._replace_rows(self.dashboard_events, event_rows[:10])
+            self._replace_rows(self.tasks_tree, [
+                (
+                    str(task_id), title, description, status.replace("_", " "),
+                    format_timestamp(created),
+                )
+                for task_id, title, description, status, created in view["tasks"]
+            ], item_ids=[str(row[0]) for row in view["tasks"]])
+
+    @staticmethod
+    def _replace_rows(tree, rows, item_ids=None):
+        selected = tree.selection()
+        for item in tree.get_children():
+            tree.delete(item)
+        for index, values in enumerate(rows):
+            item_id = item_ids[index] if item_ids is not None else None
+            item = tree.insert("", "end", iid=item_id, values=values)
+            if item in selected:
+                tree.selection_set(item)
+
+    def _create_task(self):
+        title = self.task_title.get().strip()
+        if not title:
+            self.message_label.configure(text="Enter a task title first.")
+            return
+        if not self._submit("create_task", title, self.task_description.get().strip()):
+            return
+        self.task_title.set("")
+        self.task_description.set("")
+        self.message_label.configure(text="Task added.")
+
+    def _select_task(self, _event=None):
+        selected = self.tasks_tree.selection()
+        if selected:
+            values = self.tasks_tree.item(selected[0], "values")
+            if values:
+                status = str(values[3]).replace(" ", "_")
+                if status in {"todo", "in_progress", "done"}:
+                    self.task_status.set(status)
+
+    def _update_task(self):
+        selected = self.tasks_tree.selection()
+        if not selected:
+            self.message_label.configure(text="Select a task first.")
+            return
+        if self._submit("update_task", int(selected[0]), self.task_status.get()):
+            self.message_label.configure(text="Task status updated.")
+
+    def _delete_task(self):
+        selected = self.tasks_tree.selection()
+        if not selected:
+            self.message_label.configure(text="Select a task first.")
+            return
+        if self._submit("delete_task", int(selected[0])):
+            self.message_label.configure(text="Task deleted.")
+
+    def _submit(self, command, *args):
+        if not self.worker or not self.worker.submit_command(command, *args):
+            self.message_label.configure(text="Connect to PostgreSQL before changing tasks.")
+            return False
+        return True
 
     def close(self):
+        if self.bridge:
+            self.bridge.close()
+            self.bridge = None
         if self.worker and self.worker.is_alive():
             self.worker.stop()
-            self.worker.join(timeout=5)
+            self.worker.join(timeout=8)
         self.root.destroy()
 
 

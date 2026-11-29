@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Laptop Usage Tracker - Website Domains",
+  "version": "1.0.0",
+  "description": "Sends active website domain names to the local Laptop Usage Tracker during an active session.",
+  "permissions": ["tabs", "alarms"],
+  "host_permissions": ["http://127.0.0.1:8765/*"],
+  "background": {
+    "service_worker": "service_worker.js"
+  }
+}

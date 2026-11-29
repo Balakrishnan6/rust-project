@@ -15,6 +15,12 @@ class FakeConnection:
         self.statements.append((statement, params))
         return self
 
+    def fetchone(self):
+        return (42,)
+
+    def fetchall(self):
+        return []
+
     def commit(self):
         self.commit_count += 1
 
@@ -44,6 +50,35 @@ class DatabaseTests(unittest.TestCase):
             database.add_app_usage("device-1", date.today(), "", 4)
         with self.assertRaises(ValueError):
             database.add_app_usage("device-1", date.today(), "editor.exe", 0)
+
+    def test_creates_session_events_and_todo_rows(self):
+        connection = FakeConnection()
+        database = TrackerDatabase(connection)
+
+        session_id = database.start_session("device-1")
+        task_id = database.create_task("device-1", "Review notes", "Finish the draft")
+        database.update_task_status("device-1", task_id, "done")
+        database.end_session("device-1", session_id)
+
+        self.assertTrue(session_id)
+        self.assertEqual(task_id, 42)
+        statements = [statement for statement, _params in connection.statements]
+        self.assertTrue(any("INSERT INTO sessions" in statement for statement in statements))
+        self.assertEqual(
+            sum("INSERT INTO activity_events" in statement for statement in statements), 2
+        )
+        self.assertTrue(any("INSERT INTO tasks" in statement for statement in statements))
+        self.assertTrue(any("UPDATE tasks" in statement for statement in statements))
+
+    def test_website_event_cannot_store_a_url_path(self):
+        database = TrackerDatabase(FakeConnection())
+        with self.assertRaisesRegex(ValueError, "domain only"):
+            database.add_event(
+                "device-1",
+                "session-1",
+                "website_visit",
+                domain="example.com/private",
+            )
 
 
 if __name__ == "__main__":
