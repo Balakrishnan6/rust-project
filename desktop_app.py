@@ -243,8 +243,8 @@ class LaptopUsageApp:
         self.style = ttk.Style()
         self.style.theme_use("clam")
         self.root.title("Laptop Usage Tracker")
-        self.root.geometry("1120x790")
-        self.root.minsize(900, 650)
+        self.root.geometry("1280x860")
+        self.root.minsize(1000, 700)
         self._build_ui()
         self._apply_theme()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -258,32 +258,67 @@ class LaptopUsageApp:
             self.message_label.configure(text=self.bridge_error)
 
     def _build_ui(self):
-        self.shell = ttk.Frame(self.root, padding=(22, 18))
+        self.shell = ttk.Frame(self.root)
         self.shell.pack(fill="both", expand=True)
-        header = ttk.Frame(self.shell)
-        header.pack(fill="x", pady=(0, 14))
+        self.sidebar = ttk.Frame(self.shell, style="Sidebar.TFrame", width=216, padding=(14, 18))
+        self.sidebar.pack(side="left", fill="y")
+        self.sidebar.pack_propagate(False)
+        ttk.Label(self.sidebar, text="LT", style="BrandMark.TLabel", anchor="center").pack(
+            fill="x", pady=(0, 8)
+        )
+        ttk.Label(self.sidebar, text="Laptop Tracker", style="Brand.TLabel").pack(anchor="w")
+        ttk.Label(
+            self.sidebar, text="PERSONAL ANALYTICS", style="SidebarMuted.TLabel"
+        ).pack(anchor="w", pady=(4, 24))
+
+        ttk.Label(self.sidebar, text="WORKSPACE", style="SidebarHeading.TLabel").pack(
+            anchor="w", pady=(0, 8)
+        )
+        self.page_descriptions = {
+            "Dashboard": "A clear overview of today's activity",
+            "Apps": "Foreground app time, grouped by application",
+            "Websites": "Active website domains from your browser",
+            "Sessions": "When tracking started and stopped",
+            "Raw Events": "A timeline of app and website events",
+            "To-do": "Keep personal tasks alongside your activity",
+            "Settings": "Personalize appearance and integrations",
+        }
+        self.nav_buttons = {}
+        self.current_page = None
+        for name in self.page_descriptions:
+            button = ttk.Button(
+                self.sidebar,
+                text=name,
+                style="Nav.TButton",
+                command=lambda page_name=name: self._show_page(page_name),
+            )
+            button.pack(fill="x", pady=2)
+            self.nav_buttons[name] = button
+        ttk.Frame(self.sidebar, style="Sidebar.TFrame").pack(fill="both", expand=True)
+        self.sidebar_status = ttk.Label(
+            self.sidebar,
+            text="DATABASE\nWAITING TO CONNECT",
+            style="SidebarMuted.TLabel",
+            justify="left",
+        )
+        self.sidebar_status.pack(anchor="w", pady=(10, 4))
+
+        self.content = ttk.Frame(self.shell)
+        self.content.pack(side="left", fill="both", expand=True)
+        header = ttk.Frame(self.content, padding=(28, 21, 28, 16))
+        header.pack(fill="x")
         title_block = ttk.Frame(header)
         title_block.pack(side="left")
-        ttk.Label(title_block, text="Laptop Usage", style="Title.TLabel").pack(anchor="w")
-        self.subtitle_label = ttk.Label(
-            title_block, text="Your activity, organized in one place", style="Muted.TLabel"
-        )
-        self.subtitle_label.pack(anchor="w", pady=(3, 0))
+        self.page_title = ttk.Label(title_block, text="Dashboard", style="Title.TLabel")
+        self.page_title.pack(anchor="w")
+        self.subtitle_label = ttk.Label(title_block, text="", style="Muted.TLabel")
+        self.subtitle_label.pack(anchor="w", pady=(4, 0))
         self.status_label = ttk.Label(header, text="Starting…", style="Status.TLabel")
         self.status_label.pack(side="right", pady=(6, 0))
 
-        self.notebook = ttk.Notebook(self.shell)
-        self.notebook.pack(fill="both", expand=True)
         self.pages = {}
-        self.pages["Dashboard"] = ttk.Frame(self.notebook, padding=16)
-        self.pages["Apps"] = ttk.Frame(self.notebook, padding=16)
-        self.pages["Websites"] = ttk.Frame(self.notebook, padding=16)
-        self.pages["Sessions"] = ttk.Frame(self.notebook, padding=16)
-        self.pages["Raw Events"] = ttk.Frame(self.notebook, padding=16)
-        self.pages["To-do"] = ttk.Frame(self.notebook, padding=16)
-        self.pages["Settings"] = ttk.Frame(self.notebook, padding=16)
-        for name, page in self.pages.items():
-            self.notebook.add(page, text=name)
+        for name in self.page_descriptions:
+            self.pages[name] = ttk.Frame(self.content, padding=(28, 22))
 
         self._build_dashboard()
         self._build_apps_page()
@@ -292,8 +327,22 @@ class LaptopUsageApp:
         self._build_events_page()
         self._build_tasks_page()
         self._build_settings_page()
-        self.message_label = ttk.Label(self.shell, text="", style="Error.TLabel")
-        self.message_label.pack(fill="x", pady=(10, 0))
+        for page in self.pages.values():
+            page.pack_forget()
+        self.message_label = ttk.Label(self.content, text="", style="Error.TLabel", padding=(28, 6))
+        self.message_label.pack(fill="x", side="bottom")
+        self._show_page("Dashboard")
+
+    def _show_page(self, name):
+        if self.current_page is not None:
+            self.pages[self.current_page].pack_forget()
+        self.pages[name].pack(fill="both", expand=True)
+        self.current_page = name
+        self.page_title.configure(text=name)
+        self.subtitle_label.configure(text=self.page_descriptions[name])
+        for page_name, button in self.nav_buttons.items():
+            style = "SelectedNav.TButton" if page_name == name else "Nav.TButton"
+            button.configure(style=style)
 
     def _build_dashboard(self):
         page = self.pages["Dashboard"]
@@ -315,8 +364,8 @@ class LaptopUsageApp:
             summary_row.columnconfigure(index, weight=1)
             self.summary_labels[key] = card.value_label
 
-        metrics_row = ttk.Frame(page)
-        metrics_row.pack(fill="x", pady=(0, 16))
+        metrics_grid = ttk.Frame(page)
+        metrics_grid.pack(fill="x", pady=(0, 16))
         self.metric_labels = {}
         for index, (key, title) in enumerate((
             ("cpu", "CPU"),
@@ -325,9 +374,14 @@ class LaptopUsageApp:
             ("disk", "DISK"),
             ("network", "NETWORK TODAY"),
         )):
-            card = self._metric_card(metrics_row, title, "—")
-            card.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else 8, 0))
-            metrics_row.columnconfigure(index, weight=1)
+            row, column = divmod(index, 3)
+            card = self._metric_card(metrics_grid, title, "—")
+            card.grid(
+                row=row, column=column, sticky="nsew",
+                padx=(0 if column == 0 else 10, 0),
+                pady=(0 if row == 0 else 10, 0),
+            )
+            metrics_grid.columnconfigure(column, weight=1)
             self.metric_labels[key] = card.value_label
 
         ttk.Label(page, text="Latest activity", style="Section.TLabel").pack(anchor="w", pady=(4, 8))
@@ -521,66 +575,114 @@ class LaptopUsageApp:
     def _apply_theme(self):
         if self.preferences["theme"] == "dark":
             colors = {
-                "background": "#0b1019",
-                "panel": "#151d2b",
-                "input": "#101725",
-                "text": "#e9effa",
-                "muted": "#9ba9be",
-                "border": "#2a3548",
+                "background": "#0b1220",
+                "sidebar": "#080d16",
+                "panel": "#121d2e",
+                "input": "#0e1726",
+                "text": "#f0f5ff",
+                "muted": "#c0cbdd",
+                "border": "#2b3a51",
             }
         else:
             colors = {
-                "background": "#f2f5fa",
+                "background": "#f4f7fc",
+                "sidebar": "#e9eff7",
                 "panel": "#ffffff",
                 "input": "#ffffff",
-                "text": "#202b3d",
-                "muted": "#718096",
-                "border": "#dce3ed",
+                "text": "#17243a",
+                "muted": "#53647d",
+                "border": "#d4deeb",
             }
         accent = self.preferences["accent"]
         self.root.configure(bg=colors["background"])
         self.style.configure("TFrame", background=colors["background"])
+        self.style.configure("Sidebar.TFrame", background=colors["sidebar"])
         self.style.configure("Card.TFrame", background=colors["panel"])
-        self.style.configure("TLabel", background=colors["background"], foreground=colors["text"], font=("Segoe UI", 10))
-        self.style.configure("Title.TLabel", font=("Segoe UI", 22, "bold"))
-        self.style.configure("Section.TLabel", font=("Segoe UI", 15, "bold"))
-        self.style.configure("Muted.TLabel", foreground=colors["muted"])
-        self.style.configure("Status.TLabel", foreground=accent, font=("Segoe UI", 9, "bold"))
-        self.style.configure("Accent.TLabel", foreground=accent, font=("Segoe UI", 10, "bold"))
-        self.style.configure("Error.TLabel", foreground="#e46d75")
-        self.style.configure("CardTitle.TLabel", background=colors["panel"], foreground=colors["muted"], font=("Segoe UI", 8, "bold"))
-        self.style.configure("CardValue.TLabel", background=colors["panel"], foreground=colors["text"], font=("Segoe UI", 16, "bold"))
-        self.style.configure("TNotebook", background=colors["background"], borderwidth=0)
-        self.style.configure("TNotebook.Tab", background=colors["panel"], foreground=colors["muted"], padding=(13, 9))
-        self.style.map(
-            "TNotebook.Tab",
-            background=[("selected", accent)],
-            foreground=[("selected", "#ffffff")],
+        self.style.configure(
+            "TLabel",
+            background=colors["background"],
+            foreground=colors["text"],
+            font=("Segoe UI", 11),
         )
-        self.style.configure("TButton", background=colors["panel"], foreground=colors["text"], padding=(10, 7))
+        self.style.configure("Title.TLabel", font=("Segoe UI", 25, "bold"))
+        self.style.configure("Section.TLabel", font=("Segoe UI", 17, "bold"))
+        self.style.configure("Muted.TLabel", foreground=colors["muted"], font=("Segoe UI", 11))
+        self.style.configure("Status.TLabel", foreground=accent, font=("Segoe UI", 10, "bold"))
+        self.style.configure("Accent.TLabel", foreground=accent, font=("Segoe UI", 11, "bold"))
+        self.style.configure("Error.TLabel", foreground="#ff7b83", font=("Segoe UI", 10))
+        self.style.configure("Brand.TLabel", background=colors["sidebar"], foreground=colors["text"], font=("Segoe UI", 14, "bold"))
+        self.style.configure("BrandMark.TLabel", background=accent, foreground="#ffffff", font=("Segoe UI", 17, "bold"))
+        self.style.configure("SidebarMuted.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=("Segoe UI", 9))
+        self.style.configure("SidebarHeading.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=("Segoe UI", 9, "bold"))
+        self.style.configure(
+            "CardTitle.TLabel",
+            background=colors["panel"],
+            foreground=colors["muted"],
+            font=("Segoe UI", 10, "bold"),
+        )
+        self.style.configure(
+            "CardValue.TLabel",
+            background=colors["panel"],
+            foreground=colors["text"],
+            font=("Segoe UI", 20, "bold"),
+        )
+        self.style.configure(
+            "TButton",
+            background=colors["panel"],
+            foreground=colors["text"],
+            padding=(12, 9),
+            font=("Segoe UI", 10),
+        )
         self.style.map("TButton", background=[("active", colors["border"])])
-        self.style.configure("Accent.TButton", background=accent, foreground="#ffffff", padding=(10, 7))
+        self.style.configure("Accent.TButton", background=accent, foreground="#ffffff", padding=(12, 9))
         self.style.map("Accent.TButton", background=[("active", accent)])
+        self.style.configure(
+            "Nav.TButton",
+            background=colors["sidebar"],
+            foreground=colors["muted"],
+            padding=(13, 11),
+            anchor="w",
+            font=("Segoe UI", 11),
+            borderwidth=0,
+        )
+        self.style.map(
+            "Nav.TButton",
+            background=[("active", colors["border"])],
+            foreground=[("active", colors["text"])],
+        )
+        self.style.configure(
+            "SelectedNav.TButton",
+            background=accent,
+            foreground="#ffffff",
+            padding=(13, 11),
+            anchor="w",
+            font=("Segoe UI", 11, "bold"),
+            borderwidth=0,
+        )
+        self.style.map("SelectedNav.TButton", background=[("active", accent)])
         self.style.configure(
             "Treeview",
             background=colors["panel"],
             fieldbackground=colors["panel"],
             foreground=colors["text"],
-            rowheight=29,
+            rowheight=36,
             borderwidth=0,
+            font=("Segoe UI", 11),
         )
         self.style.configure(
             "Treeview.Heading",
             background=colors["input"],
-            foreground=colors["muted"],
-            font=("Segoe UI", 9, "bold"),
+            foreground=colors["text"],
+            font=("Segoe UI", 10, "bold"),
+            padding=(8, 8),
         )
         self.style.map("Treeview", background=[("selected", accent)], foreground=[("selected", "#ffffff")])
         self.style.configure(
             "TEntry",
             fieldbackground=colors["input"],
             foreground=colors["text"],
-            padding=7,
+            padding=9,
+            font=("Segoe UI", 11),
         )
         self.style.configure(
             "TCombobox",
@@ -588,6 +690,8 @@ class LaptopUsageApp:
             background=colors["input"],
             foreground=colors["text"],
             arrowcolor=colors["text"],
+            padding=8,
+            font=("Segoe UI", 11),
         )
 
     def _change_theme(self, _event=None):
@@ -629,6 +733,7 @@ class LaptopUsageApp:
             database_url = get_database_url()
         except RuntimeError as error:
             self.status_label.configure(text="Database not connected", style="Error.TLabel")
+            self.sidebar_status.configure(text="DATABASE\nNOT CONNECTED")
             self.message_label.configure(
                 text="{}\nSet it in PowerShell, close this window, then start the app again.".format(error)
             )
@@ -647,13 +752,15 @@ class LaptopUsageApp:
     def _handle_event(self, event):
         if event["type"] == "error":
             self.status_label.configure(text="Tracking stopped", style="Error.TLabel")
+            self.sidebar_status.configure(text="DATABASE\nTRACKING STOPPED")
             self.message_label.configure(text="Database or monitor error: {}".format(event["message"]))
             return
         if event["type"] == "command_error":
             self.message_label.configure(text=event["message"])
             return
         if event["type"] == "status":
-            self.status_label.configure(text=event["message"], style="Status.TLabel")
+            self.status_label.configure(text="SESSION ACTIVE", style="Status.TLabel")
+            self.sidebar_status.configure(text="DATABASE\nCONNECTED")
             self.message_label.configure(text=self.bridge_error)
             return
         self._update_snapshot(event)
