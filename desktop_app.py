@@ -1,3 +1,4 @@
+import ctypes
 import os
 import queue
 import threading
@@ -10,7 +11,12 @@ from tkinter import colorchooser, ttk
 from browser_bridge import BrowserBridge
 from database import TrackerDatabase, connect_database, get_database_url
 from monitor import device_details, foreground_application, sample_system_metrics
-from settings import load_preferences, save_preferences
+from settings import (
+    load_preferences,
+    readable_accent_color,
+    readable_text_color,
+    save_preferences,
+)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -45,6 +51,29 @@ def format_timestamp(value):
     if value.tzinfo is not None:
         value = value.astimezone()
     return value.strftime("%Y-%m-%d %H:%M")
+
+
+def enable_windows_dpi_awareness():
+    if os.name != "nt":
+        return
+    try:
+        setter = ctypes.windll.user32.SetProcessDpiAwarenessContext
+        setter.argtypes = [ctypes.c_void_p]
+        setter.restype = ctypes.c_bool
+        if setter(ctypes.c_void_p(-4)):
+            return
+    except (AttributeError, OSError):
+        pass
+    try:
+        setter = ctypes.windll.shcore.SetProcessDpiAwareness
+        setter.argtypes = [ctypes.c_int]
+        setter.restype = ctypes.c_long
+        setter(2)
+    except (AttributeError, OSError):
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except (AttributeError, OSError):
+            pass
 
 
 class MonitoringWorker(threading.Thread):
@@ -243,8 +272,10 @@ class LaptopUsageApp:
         self.style = ttk.Style()
         self.style.theme_use("clam")
         self.root.title("Laptop Usage Tracker")
-        self.root.geometry("1280x860")
-        self.root.minsize(1000, 700)
+        width = min(1280, int(self.root.winfo_screenwidth() * 0.94))
+        height = min(820, int(self.root.winfo_screenheight() * 0.94))
+        self.root.geometry("{}x{}".format(width, height))
+        self.root.minsize(min(900, width), min(640, height))
         self._build_ui()
         self._apply_theme()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -388,7 +419,7 @@ class LaptopUsageApp:
         self.dashboard_events = self._make_tree(
             page,
             (("time", "TIME", 170), ("event", "EVENT", 180), ("subject", "APP / DOMAIN", 430)),
-            height=9,
+            height=6,
         )
 
     def _build_apps_page(self):
@@ -594,6 +625,8 @@ class LaptopUsageApp:
                 "border": "#d4deeb",
             }
         accent = self.preferences["accent"]
+        accent_text = readable_text_color(accent)
+        accent_label = readable_accent_color(accent, colors["background"], colors["text"])
         self.root.configure(bg=colors["background"])
         self.style.configure("TFrame", background=colors["background"])
         self.style.configure("Sidebar.TFrame", background=colors["sidebar"])
@@ -604,37 +637,37 @@ class LaptopUsageApp:
             foreground=colors["text"],
             font=("Segoe UI", 11),
         )
-        self.style.configure("Title.TLabel", font=("Segoe UI", 25, "bold"))
-        self.style.configure("Section.TLabel", font=("Segoe UI", 17, "bold"))
-        self.style.configure("Muted.TLabel", foreground=colors["muted"], font=("Segoe UI", 11))
-        self.style.configure("Status.TLabel", foreground=accent, font=("Segoe UI", 10, "bold"))
-        self.style.configure("Accent.TLabel", foreground=accent, font=("Segoe UI", 11, "bold"))
-        self.style.configure("Error.TLabel", foreground="#ff7b83", font=("Segoe UI", 10))
-        self.style.configure("Brand.TLabel", background=colors["sidebar"], foreground=colors["text"], font=("Segoe UI", 14, "bold"))
-        self.style.configure("BrandMark.TLabel", background=accent, foreground="#ffffff", font=("Segoe UI", 17, "bold"))
-        self.style.configure("SidebarMuted.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=("Segoe UI", 9))
-        self.style.configure("SidebarHeading.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=("Segoe UI", 9, "bold"))
+        self.style.configure("Title.TLabel", font=("Segoe UI", 27, "bold"))
+        self.style.configure("Section.TLabel", font=("Segoe UI", 18, "bold"))
+        self.style.configure("Muted.TLabel", foreground=colors["muted"], font=("Segoe UI", 12))
+        self.style.configure("Status.TLabel", foreground=accent_label, font=("Segoe UI", 11, "bold"))
+        self.style.configure("Accent.TLabel", foreground=accent_label, font=("Segoe UI", 12, "bold"))
+        self.style.configure("Error.TLabel", foreground="#ff7b83", font=("Segoe UI", 11))
+        self.style.configure("Brand.TLabel", background=colors["sidebar"], foreground=colors["text"], font=("Segoe UI", 15, "bold"))
+        self.style.configure("BrandMark.TLabel", background=accent, foreground=accent_text, font=("Segoe UI", 18, "bold"))
+        self.style.configure("SidebarMuted.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=("Segoe UI", 10))
+        self.style.configure("SidebarHeading.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=("Segoe UI", 10, "bold"))
         self.style.configure(
             "CardTitle.TLabel",
             background=colors["panel"],
             foreground=colors["muted"],
-            font=("Segoe UI", 10, "bold"),
+            font=("Segoe UI", 11, "bold"),
         )
         self.style.configure(
             "CardValue.TLabel",
             background=colors["panel"],
             foreground=colors["text"],
-            font=("Segoe UI", 20, "bold"),
+            font=("Segoe UI", 22, "bold"),
         )
         self.style.configure(
             "TButton",
             background=colors["panel"],
             foreground=colors["text"],
             padding=(12, 9),
-            font=("Segoe UI", 10),
+            font=("Segoe UI", 11),
         )
         self.style.map("TButton", background=[("active", colors["border"])])
-        self.style.configure("Accent.TButton", background=accent, foreground="#ffffff", padding=(12, 9))
+        self.style.configure("Accent.TButton", background=accent, foreground=accent_text, padding=(12, 10))
         self.style.map("Accent.TButton", background=[("active", accent)])
         self.style.configure(
             "Nav.TButton",
@@ -642,7 +675,7 @@ class LaptopUsageApp:
             foreground=colors["muted"],
             padding=(13, 11),
             anchor="w",
-            font=("Segoe UI", 11),
+            font=("Segoe UI", 12),
             borderwidth=0,
         )
         self.style.map(
@@ -656,7 +689,7 @@ class LaptopUsageApp:
             foreground="#ffffff",
             padding=(13, 11),
             anchor="w",
-            font=("Segoe UI", 11, "bold"),
+            font=("Segoe UI", 12, "bold"),
             borderwidth=0,
         )
         self.style.map("SelectedNav.TButton", background=[("active", accent)])
@@ -665,24 +698,28 @@ class LaptopUsageApp:
             background=colors["panel"],
             fieldbackground=colors["panel"],
             foreground=colors["text"],
-            rowheight=36,
+            rowheight=40,
             borderwidth=0,
-            font=("Segoe UI", 11),
+            font=("Segoe UI", 12),
         )
         self.style.configure(
             "Treeview.Heading",
             background=colors["input"],
             foreground=colors["text"],
-            font=("Segoe UI", 10, "bold"),
-            padding=(8, 8),
+            font=("Segoe UI", 11, "bold"),
+            padding=(10, 10),
         )
-        self.style.map("Treeview", background=[("selected", accent)], foreground=[("selected", "#ffffff")])
+        self.style.map(
+            "Treeview",
+            background=[("selected", accent)],
+            foreground=[("selected", accent_text)],
+        )
         self.style.configure(
             "TEntry",
             fieldbackground=colors["input"],
             foreground=colors["text"],
-            padding=9,
-            font=("Segoe UI", 11),
+            padding=10,
+            font=("Segoe UI", 12),
         )
         self.style.configure(
             "TCombobox",
@@ -690,8 +727,8 @@ class LaptopUsageApp:
             background=colors["input"],
             foreground=colors["text"],
             arrowcolor=colors["text"],
-            padding=8,
-            font=("Segoe UI", 11),
+            padding=9,
+            font=("Segoe UI", 12),
         )
 
     def _change_theme(self, _event=None):
@@ -906,7 +943,9 @@ class LaptopUsageApp:
 def main():
     if os.name != "nt":
         raise SystemExit("Laptop Usage Tracker currently supports Windows only.")
+    enable_windows_dpi_awareness()
     root = tk.Tk()
+    root.tk.call("tk", "scaling", root.winfo_fpixels("1i") / 72.0)
     LaptopUsageApp(root)
     root.mainloop()
 
