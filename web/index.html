@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>Work Tracker</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Work Tracker home">
+          <span class="brand-mark" aria-hidden="true">W</span>
+          <span>work<span class="brand-light">space</span></span>
+        </a>
+        <span class="local-badge"><span></span> Personal workspace</span>
+      </header>
+
+      <section class="intro">
+        <div>
+          <p class="eyebrow">YOUR OVERVIEW</p>
+          <h1>Make progress visible.</h1>
+          <p class="intro-copy">A simple place to plan your work and see how far you've come.</p>
+        </div>
+        <div class="date-chip" id="today"></div>
+      </section>
+
+      <section class="stats" aria-label="Work summary">
+        <article class="stat-card">
+          <div class="stat-heading"><span class="stat-icon blue">▦</span><span>All tasks</span></div>
+          <strong id="total-tasks">0</strong>
+          <p>Tasks on your list</p>
+        </article>
+        <article class="stat-card">
+          <div class="stat-heading"><span class="stat-icon green">✓</span><span>Completed</span></div>
+          <strong id="completed-tasks">0</strong>
+          <p>Tasks finished</p>
+        </article>
+        <article class="stat-card progress-stat">
+          <div class="stat-heading"><span class="stat-icon purple">◷</span><span>Hours logged</span></div>
+          <strong><span id="completed-hours">0</span><small> / <span id="estimated-hours">0</span> hrs</small></strong>
+          <div class="progress-track"><span id="hours-progress"></span></div>
+          <p id="hours-caption">0% of estimated work</p>
+        </article>
+      </section>
+
+      <section class="workspace">
+        <section class="task-section">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">THE BIG PICTURE</p>
+              <h2>Your tasks <span id="task-count" class="count-pill">0</span></h2>
+            </div>
+            <label class="filter-wrap">
+              <span class="sr-only">Filter tasks</span>
+              <select id="filter-status">
+                <option value="All">All tasks</option>
+                <option value="Todo">To do</option>
+                <option value="In progress">In progress</option>
+                <option value="Done">Completed</option>
+              </select>
+            </label>
+          </div>
+          <div id="task-list" class="task-list" aria-live="polite"></div>
+        </section>
+
+        <aside class="form-card">
+          <div class="form-heading">
+            <span class="form-icon" aria-hidden="true">＋</span>
+            <div><p class="eyebrow">STAY ON TRACK</p><h2>Add a task</h2></div>
+          </div>
+          <form id="task-form">
+            <label for="title">Task name <span aria-hidden="true">*</span></label>
+            <input id="title" name="title" type="text" placeholder="What needs to get done?" maxlength="120" required>
+
+            <label for="description">Description <span class="optional">(optional)</span></label>
+            <textarea id="description" name="description" placeholder="Add a few details..." rows="3" maxlength="500"></textarea>
+
+            <div class="hours-grid">
+              <div>
+                <label for="estimated">Estimated hours</label>
+                <input id="estimated" name="estimated_hours" type="number" min="0" step="0.5" value="1">
+              </div>
+              <div>
+                <label for="logged">Hours done</label>
+                <input id="logged" name="completed_hours" type="number" min="0" step="0.5" value="0">
+              </div>
+            </div>
+            <button class="add-button" type="submit"><span aria-hidden="true">＋</span> Add task</button>
+            <p id="form-message" class="form-message" role="status"></p>
+          </form>
+        </aside>
+      </section>
+
+      <footer>Small steps add up. Keep going.</footer>
+    </main>
+    <script src="/app.js" defer></script>
+  </body>
+</html>
