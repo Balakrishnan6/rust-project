@@ -2,3 +2,6 @@ __pycache__/
 *.py[cod]
 .env
 data/tasks.json
+node_modules/
+dist/
+.angular/

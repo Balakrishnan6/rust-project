@@ -1,0 +1,216 @@
+@if (loading) {
+  <main class="loading-screen">
+    <span class="loading-mark">LT</span>
+    <p>Connecting to Laptop Usage Tracker…</p>
+  </main>
+} @else if (!user) {
+  <main class="auth-screen">
+    <section class="auth-panel">
+      <div class="auth-brand">
+        <span class="brand-mark">LT</span>
+        <div>
+          <strong>Laptop Tracker</strong>
+          <span>PERSONAL ANALYTICS</span>
+        </div>
+      </div>
+      <div class="auth-copy">
+        <span class="eyebrow">YOUR PRIVATE WORKSPACE</span>
+        <h1>{{ authMode === 'login' ? 'Welcome back' : 'Create your account' }}</h1>
+        <p>{{ authMode === 'login' ? 'Sign in to continue to your activity dashboard.' : 'The first account is Admin. New accounts are Users by default.' }}</p>
+      </div>
+      <form class="auth-form" (ngSubmit)="submitAuth()">
+        @if (authMode === 'register') {
+          <label for="display-name">Your name</label>
+          <input id="display-name" name="displayName" [(ngModel)]="displayName" autocomplete="name" maxlength="80" required>
+        }
+        <label for="email">Email address</label>
+        <input id="email" name="email" [(ngModel)]="email" type="email" autocomplete="email" maxlength="254" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" [(ngModel)]="password" type="password" [attr.minlength]="authMode === 'register' ? 10 : 1" maxlength="128" [autocomplete]="authMode === 'login' ? 'current-password' : 'new-password'" required>
+        @if (authMode === 'register') {
+          <small class="field-help">Use at least 10 characters. Passwords are stored as salted hashes.</small>
+        }
+        @if (errorMessage) {
+          <div class="notice error-notice" role="alert">{{ errorMessage }}</div>
+        }
+        <button class="primary-button auth-submit" type="submit" [disabled]="busy">
+          {{ busy ? 'Please wait…' : (authMode === 'login' ? 'Sign in' : 'Create account') }}
+        </button>
+      </form>
+      <div class="auth-switch">
+        {{ authMode === 'login' ? 'New to the tracker?' : 'Already have an account?' }}
+        <button type="button" class="text-button" (click)="toggleAuthMode()">
+          {{ authMode === 'login' ? 'Create account' : 'Sign in' }}
+        </button>
+      </div>
+      <p class="privacy-note">Your usage data is private to your account. Admins can view sessions only.</p>
+    </section>
+    <aside class="auth-aside">
+      <div class="aside-orbit orbit-one"></div>
+      <div class="aside-orbit orbit-two"></div>
+      <div class="aside-content">
+        <span class="eyebrow">A CLEARER VIEW OF YOUR DAY</span>
+        <h2>Understand your focus.<br>Keep your data yours.</h2>
+        <p>Track app time, system health, sessions and personal tasks in one calm, private workspace.</p>
+        <div class="aside-card">
+          <span class="pulse-dot"></span>
+          <div><strong>Private by design</strong><small>Domains only. No page content or keystrokes.</small></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+} @else {
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <span class="brand-mark">LT</span>
+        <div><strong>Laptop Tracker</strong><small>PERSONAL ANALYTICS</small></div>
+      </div>
+      <div class="nav-caption">WORKSPACE</div>
+      <nav aria-label="Main navigation">
+        @for (item of visiblePages; track item.id) {
+          <button type="button" class="nav-link" [class.selected]="page === item.id" (click)="navigate(item.id)">
+            <span class="nav-icon">{{ item.icon }}</span><span>{{ item.label }}</span>
+            @if (item.id === 'users') { <span class="admin-tag">ADMIN</span> }
+          </button>
+        }
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="privacy-mini"><span class="privacy-icon">✓</span><div><strong>Private tracking</strong><small>Only your account data</small></div></div>
+        <div class="sidebar-account"><span class="avatar">{{ user.display_name.slice(0, 1).toUpperCase() }}</span><div><strong>{{ user.display_name }}</strong><small>{{ user.role | uppercase }}</small></div></div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="topbar-title"><h1>{{ pageTitle }}</h1><p>{{ pageDescription }}</p></div>
+        <div class="topbar-actions">
+          <span class="tracking-pill" [class.paused]="!trackingActive">
+            <span class="pulse-dot"></span>{{ trackingActive ? 'Tracking active' : 'Tracking paused' }}
+          </span>
+          <button class="outline-button" type="button" (click)="toggleTracking()">
+            {{ trackingActive ? 'Stop tracking' : 'Start tracking' }}
+          </button>
+          <button class="user-menu" type="button" (click)="logout()" [disabled]="busy" title="Sign out">
+            <span class="avatar small-avatar">{{ user.display_name.slice(0, 1).toUpperCase() }}</span><span class="logout-label">Sign out</span>
+          </button>
+        </div>
+      </header>
+
+      <section class="content">
+        @if (errorMessage) {
+          <div class="notice error-notice" role="alert"><span>{{ errorMessage }}</span><button type="button" class="notice-close" (click)="errorMessage = ''">Dismiss</button></div>
+        }
+        @if (notice) {
+          <div class="notice success-notice" role="status"><span>{{ notice }}</span><button type="button" class="notice-close" (click)="notice = ''">Dismiss</button></div>
+        }
+
+        @if (page === 'dashboard') {
+          <div class="welcome-row">
+            <div><span class="eyebrow">YOUR ACTIVITY</span><h2>Good day, {{ firstName }}</h2><p>Here’s the latest from your computer.</p></div>
+            <div class="live-session"><span class="pulse-dot"></span><div><small>CURRENT APP</small><strong>{{ activeApp || (trackingActive ? 'Waiting for activity' : 'Tracking is paused') }}</strong></div></div>
+          </div>
+          <div class="metric-grid">
+            <article class="metric-card"><div class="metric-top"><span>APP TIME TODAY</span><span class="metric-icon blue">AP</span></div><strong>{{ formatDuration(dashboard?.total_app_seconds) }}</strong><small>Foreground app usage</small></article>
+            <article class="metric-card"><div class="metric-top"><span>WEBSITE VISITS</span><span class="metric-icon violet">WE</span></div><strong>{{ dashboard?.website_visits ?? 0 }}</strong><small>Domain-only events</small></article>
+            <article class="metric-card"><div class="metric-top"><span>OPEN TO-DOS</span><span class="metric-icon green">TD</span></div><strong>{{ dashboard?.open_tasks ?? 0 }}</strong><small>Your personal tasks</small></article>
+            <article class="metric-card"><div class="metric-top"><span>SESSIONS</span><span class="metric-icon amber">SE</span></div><strong>{{ sessions.length }}</strong><small>Recent tracking sessions</small></article>
+          </div>
+
+          <div class="dashboard-grid">
+            <section class="panel">
+              <div class="panel-heading"><div><h3>System overview</h3><p>Latest readings from this computer</p></div><span class="panel-mark">LIVE</span></div>
+              @if (dashboard?.latest_sample; as sample) {
+                <div class="system-grid">
+                  <div class="system-stat"><span>CPU</span><strong>{{ sample.cpu_percent | number:'1.0-0' }}%</strong></div>
+                  <div class="system-stat"><span>MEMORY</span><strong>{{ sample.memory_percent | number:'1.0-0' }}%</strong><small>{{ formatBytes(sample.memory_used_bytes) }} / {{ formatBytes(sample.memory_total_bytes) }}</small></div>
+                  <div class="system-stat"><span>BATTERY</span><strong>{{ sample.battery_percent === null ? 'N/A' : (sample.battery_percent | number:'1.0-0') + '%' }}</strong><small>{{ sample.battery_plugged ? 'Charging' : ' ' }}</small></div>
+                  <div class="system-stat"><span>DISK</span><strong>{{ formatBytes(sample.disk_used_bytes) }}</strong><small>of {{ formatBytes(sample.disk_total_bytes) }}</small></div>
+                </div>
+                <div class="network-summary"><span>Network today</span><strong>↑ {{ formatBytes(dashboard?.network_sent_bytes) }} &nbsp; ↓ {{ formatBytes(dashboard?.network_received_bytes) }}</strong></div>
+              } @else {
+                <div class="empty-state compact-empty"><span class="empty-mark">SY</span><strong>No system samples yet</strong><p>Metrics appear after the first monitoring interval.</p></div>
+              }
+            </section>
+            <section class="panel">
+              <div class="panel-heading"><div><h3>Top applications</h3><p>Most-used apps today</p></div><button class="text-button" type="button" (click)="navigate('apps')">View all</button></div>
+              @if (dashboard?.top_apps?.length) {
+                <div class="rank-list">
+                  @for (item of dashboard?.top_apps ?? []; track item.name; let index = $index) {
+                    <div class="rank-row"><span class="rank-number">{{ (index + 1).toString().padStart(2, '0') }}</span><span class="rank-name">{{ item.name }}</span><span class="rank-time">{{ formatDuration(item.duration_seconds) }}</span></div>
+                  }
+                </div>
+              } @else {
+                <div class="empty-state compact-empty"><span class="empty-mark">AP</span><strong>No app activity yet</strong><p>Keep this page open while you work.</p></div>
+              }
+            </section>
+          </div>
+
+          <section class="panel table-panel">
+            <div class="panel-heading"><div><h3>Recent sessions</h3><p>{{ user.role === 'admin' ? 'Sessions across all accounts' : 'Your recent tracking history' }}</p></div><button class="text-button" type="button" (click)="navigate('sessions')">All sessions</button></div>
+            @if (sessions.length) {
+              <div class="table-wrap"><table><thead><tr>@if (user.role === 'admin') { <th>ACCOUNT</th> }<th>STARTED</th><th>ENDED</th><th>STATUS</th><th>DURATION</th></tr></thead><tbody>
+                @for (session of sessions.slice(0, 5); track session.session_id) {
+                  <tr>@if (user.role === 'admin') { <td><strong>{{ session.display_name }}</strong><small class="cell-sub">{{ session.email }}</small></td> }<td>{{ session.started_at | date:'MMM d, y · h:mm a' }}</td><td>{{ session.ended_at ? (session.ended_at | date:'h:mm a') : 'Active' }}</td><td><span class="status-tag" [class.status-active]="session.status === 'active'">{{ session.status }}</span></td><td>{{ formatDuration(session.duration_seconds) }}</td></tr>
+                }
+              </tbody></table></div>
+            } @else { <div class="empty-state"><span class="empty-mark">SE</span><strong>No sessions yet</strong><p>Starting tracking creates your first session.</p></div> }
+          </section>
+        }
+
+        @if (page === 'apps') {
+          <section class="panel table-panel"><div class="panel-heading"><div><h3>Application usage</h3><p>Foreground application time for today. Idle periods are excluded.</p></div></div>
+            @if (apps.length) { <div class="table-wrap"><table><thead><tr><th>APPLICATION</th><th>TIME USED TODAY</th></tr></thead><tbody>@for (item of apps; track item.name) { <tr><td><span class="app-badge">{{ item.name.slice(0, 2).toUpperCase() }}</span><strong>{{ item.name }}</strong></td><td>{{ formatDuration(item.duration_seconds) }}</td></tr> }</tbody></table></div> }
+            @else { <div class="empty-state"><span class="empty-mark">AP</span><strong>No app usage recorded</strong><p>Start tracking to collect foreground app time.</p></div> }
+          </section>
+        }
+
+        @if (page === 'websites') {
+          <section class="panel table-panel"><div class="panel-heading"><div><h3>Website domains</h3><p>Only hostnames are stored—never URL paths, search text, or page contents.</p></div></div>
+            <div class="integration-banner"><span class="banner-icon">i</span><div><strong>Optional Chrome / Edge extension</strong><p>Start the Python API, then load the <code>browser_extension</code> folder from your browser’s extensions page with Developer mode enabled.</p></div></div>
+            @if (websites.length) { <div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>VISITS TODAY</th><th>LAST SEEN</th></tr></thead><tbody>@for (site of websites; track site.domain) { <tr><td><span class="domain-dot"></span><strong>{{ site.domain }}</strong></td><td>{{ site.visits }}</td><td>{{ site.last_seen | date:'MMM d, y · h:mm a' }}</td></tr> }</tbody></table></div> }
+            @else { <div class="empty-state"><span class="empty-mark">WE</span><strong>No domain events yet</strong><p>Install the optional browser extension to start recording active domains.</p></div> }
+          </section>
+        }
+
+        @if (page === 'sessions') {
+          <section class="panel table-panel"><div class="panel-heading"><div><h3>Tracking sessions</h3><p>{{ user.role === 'admin' ? 'Admin view: all accounts. Other tracking data stays private to each user.' : 'Only sessions belonging to your account are shown.' }}</p></div><span class="panel-mark">{{ sessions.length }} RECORDS</span></div>
+            @if (sessions.length) { <div class="table-wrap"><table><thead><tr>@if (user.role === 'admin') { <th>ACCOUNT</th> }<th>SESSION</th><th>STARTED</th><th>ENDED</th><th>STATUS</th><th>DURATION</th></tr></thead><tbody>@for (session of sessions; track session.session_id) { <tr>@if (user.role === 'admin') { <td><strong>{{ session.display_name }}</strong><small class="cell-sub">{{ session.email }}</small></td> }<td><code>{{ session.session_id.slice(0, 12) }}</code></td><td>{{ session.started_at | date:'MMM d, y · h:mm a' }}</td><td>{{ session.ended_at ? (session.ended_at | date:'MMM d, h:mm a') : 'Active' }}</td><td><span class="status-tag" [class.status-active]="session.status === 'active'">{{ session.status }}</span></td><td>{{ formatDuration(session.duration_seconds) }}</td></tr> }</tbody></table></div> }
+            @else { <div class="empty-state"><span class="empty-mark">SE</span><strong>No tracking sessions found</strong><p>Start tracking from the top-right button.</p></div> }
+          </section>
+        }
+
+        @if (page === 'events') {
+          <section class="panel table-panel"><div class="panel-heading"><div><h3>Raw activity events</h3><p>Recent session, app-switch, and domain-visit events.</p></div></div>
+            @if (events.length) { <div class="table-wrap"><table><thead><tr><th>TIME</th><th>EVENT TYPE</th><th>APP / DOMAIN</th></tr></thead><tbody>@for (event of events; track event.occurred_at + event.event_type + event.subject) { <tr><td>{{ event.occurred_at | date:'MMM d, y · h:mm:ss a' }}</td><td><span class="event-label">{{ event.event_type.replace('_', ' ') }}</span></td><td>{{ event.subject || '—' }}</td></tr> }</tbody></table></div> }
+            @else { <div class="empty-state"><span class="empty-mark">EV</span><strong>No activity events yet</strong><p>Events appear while tracking is active.</p></div> }
+          </section>
+        }
+
+        @if (page === 'tasks') {
+          <section class="panel task-panel"><div class="panel-heading"><div><h3>Your to-do list</h3><p>Tasks are private to your account.</p></div><span class="panel-mark">{{ tasks.length }} TASKS</span></div>
+            <form class="task-form" (ngSubmit)="addTask()"><label class="sr-only" for="task-title">Task title</label><input id="task-title" name="taskTitle" [(ngModel)]="taskTitle" maxlength="160" placeholder="What needs to get done?" required><label class="sr-only" for="task-description">Details</label><input id="task-description" name="taskDescription" [(ngModel)]="taskDescription" maxlength="2000" placeholder="Add a short note (optional)"><button class="primary-button" type="submit">Add task</button></form>
+            @if (tasks.length) { <div class="task-list">@for (task of tasks; track task.id) { <article class="task-row"><span class="task-check" [class.task-done]="task.status === 'done'">{{ task.status === 'done' ? '✓' : '' }}</span><div class="task-copy"><strong [class.completed-task]="task.status === 'done'">{{ task.title }}</strong><small>{{ task.description || 'Created ' + (task.created_at | date:'MMM d') }}</small></div><select [value]="task.status" (change)="changeTaskStatus(task, $event)" [attr.aria-label]="'Status for ' + task.title"><option value="todo">To do</option><option value="in_progress">In progress</option><option value="done">Done</option></select><button class="icon-button danger-action" type="button" (click)="deleteTask(task)" [attr.aria-label]="'Delete ' + task.title">×</button></article> }</div> }
+            @else { <div class="empty-state"><span class="empty-mark">TD</span><strong>Your list is clear</strong><p>Add your first task above.</p></div> }
+          </section>
+        }
+
+        @if (page === 'users' && user.role === 'admin') {
+          <section class="panel table-panel"><div class="panel-heading"><div><h3>Accounts & roles</h3><p>New registrations start as User. Promote only people who need Admin access.</p></div><span class="role-explainer"><b>Admin</b> can view all sessions · <b>User</b> sees own data</span></div>
+            @if (users.length) { <div class="table-wrap"><table><thead><tr><th>ACCOUNT</th><th>CREATED</th><th>ROLE</th></tr></thead><tbody>@for (account of users; track account.id) { <tr><td><strong>{{ account.display_name }}</strong><small class="cell-sub">{{ account.email }}</small></td><td>{{ account.created_at | date:'MMM d, y' }}</td><td><select [value]="account.role" (change)="changeRole(account, $event)" [attr.aria-label]="'Role for ' + account.email"><option value="user">User</option><option value="admin">Admin</option></select></td></tr> }</tbody></table></div> }
+            @else { <div class="empty-state"><strong>Loading accounts…</strong></div> }
+          </section>
+        }
+
+        @if (page === 'settings') {
+          <div class="settings-grid">
+            <section class="panel settings-panel"><div class="panel-heading"><div><h3>Appearance</h3><p>Choose a comfortable theme and accent color.</p></div></div><div class="setting-row"><div><strong>Color theme</strong><small>Change the workspace surface and text.</small></div><select [value]="theme" (change)="updateTheme($any($event.target).value)"><option value="dark">Dark</option><option value="light">Light</option></select></div><div class="setting-row"><div><strong>Accent color</strong><small>Used for highlights and primary actions.</small></div><input class="color-input" type="color" [value]="accent" (input)="updateAccent($any($event.target).value)" aria-label="Choose accent color"></div></section>
+            <section class="panel settings-panel"><div class="panel-heading"><div><h3>Tracking controls</h3><p>Monitoring runs on the computer hosting the Python API.</p></div></div><div class="setting-row"><div><strong>Current state</strong><small>{{ trackingActive ? 'A usage session is being recorded.' : 'No activity is being recorded.' }}</small></div><button class="outline-button" type="button" (click)="toggleTracking()">{{ trackingActive ? 'Stop tracking' : 'Start tracking' }}</button></div><div class="privacy-callout"><span class="privacy-icon">✓</span><p><strong>Data minimization</strong><br>Only app executable names, system metrics and optional website domains are collected. No keystrokes, screenshots, window titles, URL paths or page content.</p></div></section>
+            <section class="panel settings-panel"><div class="panel-heading"><div><h3>Account security</h3><p>Signed in as {{ user.email }}</p></div></div><div class="security-list"><div><span class="security-check">✓</span><span>Passwords are stored as salted hashes.</span></div><div><span class="security-check">✓</span><span>Login uses an HttpOnly session cookie.</span></div><div><span class="security-check">✓</span><span>Role and ownership checks run in the API.</span></div></div></section>
+          </div>
+        }
+      </section>
+      <footer class="app-footer"><span>LOCAL USAGE TRACKER</span><span>Private by design · Domain-only website tracking</span></footer>
+    </main>
+  </div>
+}

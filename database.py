@@ -2,6 +2,7 @@ import os
 import uuid
 from datetime import date
 
+from app_config import get_database_url as get_app_database_url
 
 SCHEMA_STATEMENTS = (
     """
@@ -93,10 +94,13 @@ SCHEMA_STATEMENTS = (
 
 
 def get_database_url():
-    url = os.environ.get("TRACKER_DATABASE_URL", "").strip()
-    if not url:
-        raise RuntimeError("Set the TRACKER_DATABASE_URL environment variable to connect PostgreSQL.")
-    return url
+    try:
+        return get_app_database_url()
+    except RuntimeError as error:
+        legacy_url = os.environ.get("TRACKER_DATABASE_URL", "").strip()
+        if legacy_url:
+            return legacy_url
+        raise RuntimeError("Set DATABASE_URL in the root .env file to connect PostgreSQL.") from error
 
 
 def connect_database(database_url=None):
@@ -108,8 +112,8 @@ def connect_database(database_url=None):
 
     try:
         return psycopg.connect(url, connect_timeout=5)
-    except psycopg.Error as error:
-        raise RuntimeError("PostgreSQL connection failed: {}".format(error)) from error
+    except psycopg.Error:
+        raise RuntimeError("PostgreSQL connection failed. Check DATABASE_URL in .env.") from None
 
 
 class TrackerDatabase:

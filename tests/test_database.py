@@ -28,7 +28,7 @@ class FakeConnection:
 class DatabaseTests(unittest.TestCase):
     def test_requires_postgresql_connection_string(self):
         with patch.dict(os.environ, {}, clear=True):
-            with self.assertRaisesRegex(RuntimeError, "TRACKER_DATABASE_URL"):
+            with self.assertRaisesRegex(RuntimeError, "DATABASE_URL"):
                 get_database_url()
 
     def test_initializes_schema_and_upserts_usage_with_parameters(self):

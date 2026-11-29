@@ -1,3 +1,5 @@
+"""Legacy Tkinter UI. Use the Angular frontend and FastAPI server for the current app."""
+
 import ctypes
 import os
 import queue
