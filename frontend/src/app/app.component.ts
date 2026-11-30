@@ -48,6 +48,7 @@ export class AppComponent implements OnInit, OnDestroy {
   users: TrackerUser[] = [];
   theme: 'dark' | 'light' = 'dark';
   accent = '#438bff';
+  dailyGoalHours = 8;
 
   readonly pages: Array<{ id: PageId; label: string; icon: string }> = [
     { id: 'dashboard', label: 'Dashboard', icon: 'OV' },
@@ -103,6 +104,20 @@ export class AppComponent implements OnInit, OnDestroy {
     return this.user?.display_name.trim().split(/\s+/)[0] ?? 'there';
   }
 
+  get dailyGoalPercent(): number {
+    const goalSeconds = this.dailyGoalHours * 3600;
+    const usedSeconds = this.dashboard?.total_app_seconds ?? 0;
+    return Math.min(100, Math.round((usedSeconds / goalSeconds) * 100));
+  }
+
+  get dailyGoalRemaining(): string {
+    const remainingSeconds = Math.max(
+      0,
+      (this.dailyGoalHours * 3600) - (this.dashboard?.total_app_seconds ?? 0),
+    );
+    return remainingSeconds === 0 ? 'Goal reached' : `${this.formatDuration(remainingSeconds)} remaining`;
+  }
+
   get visiblePages(): Array<{ id: PageId; label: string; icon: string }> {
     return this.user?.role === 'admin'
       ? [...this.pages.slice(0, 6), { id: 'users', label: 'Users & roles', icon: 'UR' }, this.pages[6]]
@@ -145,7 +160,7 @@ export class AppComponent implements OnInit, OnDestroy {
       next: (result) => {
         this.busy = false;
         this.enterApp(result.user);
-        if ('message' in result) {
+        if ('message' in result && typeof result.message === 'string') {
           this.notice = result.message;
         }
       },
@@ -348,6 +363,14 @@ export class AppComponent implements OnInit, OnDestroy {
     this.savePreferences();
   }
 
+  updateDailyGoalHours(event: Event): void {
+    const value = Number((event.target as HTMLInputElement).value);
+    if (Number.isFinite(value)) {
+      this.dailyGoalHours = Math.min(12, Math.max(1, Math.round(value)));
+      this.savePreferences();
+    }
+  }
+
   setError(error: unknown): void {
     if (error instanceof HttpErrorResponse) {
       const detail = error.error?.detail;
@@ -387,12 +410,22 @@ export class AppComponent implements OnInit, OnDestroy {
     try {
       const saved = localStorage.getItem('tracker-appearance');
       if (saved) {
-        const preferences = JSON.parse(saved) as { theme?: string; accent?: string };
+        const preferences = JSON.parse(saved) as {
+          theme?: string;
+          accent?: string;
+          dailyGoalHours?: number;
+        };
         if (preferences.theme === 'light' || preferences.theme === 'dark') {
           this.theme = preferences.theme;
         }
         if (preferences.accent && /^#[0-9a-f]{6}$/i.test(preferences.accent)) {
           this.accent = preferences.accent;
+        }
+        if (
+          typeof preferences.dailyGoalHours === 'number'
+          && Number.isFinite(preferences.dailyGoalHours)
+        ) {
+          this.dailyGoalHours = Math.min(12, Math.max(1, Math.round(preferences.dailyGoalHours)));
         }
       }
     } catch (error: unknown) {
@@ -410,7 +443,11 @@ export class AppComponent implements OnInit, OnDestroy {
     try {
       localStorage.setItem(
         'tracker-appearance',
-        JSON.stringify({ theme: this.theme, accent: this.accent }),
+        JSON.stringify({
+          theme: this.theme,
+          accent: this.accent,
+          dailyGoalHours: this.dailyGoalHours,
+        }),
       );
     } catch (_error: unknown) {
       this.notice = 'Appearance could not be saved in this browser.';

@@ -87,7 +87,11 @@
 .live-session small, .live-session strong { display: block; }
 .live-session small { color: var(--subtle); font-size: 9px; font-weight: 800; letter-spacing: .1em; }
 .live-session strong { max-width: 220px; overflow: hidden; margin-top: 2px; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
-.metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; }
+.metric-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 13px; }
+.goal-progress { height: 5px; overflow: hidden; margin-top: 10px; border-radius: 20px; background: var(--surface-raised); }
+.goal-progress span { display: block; height: 100%; border-radius: 20px; background: var(--accent); transition: width .25s ease; }
+.goal-card > strong { margin-top: 7px; }
+.goal-card > small { margin-top: 7px; }
 .metric-card, .panel { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
 .metric-card { min-height: 136px; padding: 17px 18px; }
 .metric-top { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .11em; }
@@ -166,6 +170,7 @@ code { border-radius: 4px; padding: 2px 4px; background: var(--surface-raised); 
 .setting-row strong { font-size: 11px; }
 .setting-row small { margin-top: 3px; color: var(--muted); font-size: 10px; }
 .setting-row select { min-width: 100px; }
+.goal-input { width: 72px; min-height: 34px; border: 1px solid var(--line); border-radius: 7px; padding: 0 9px; background: var(--surface-raised); color: var(--text); }
 .color-input { width: 42px; height: 33px; border: 1px solid var(--line); border-radius: 7px; padding: 3px; background: var(--surface-raised); }
 .privacy-callout { display: flex; align-items: flex-start; gap: 10px; margin-top: 10px; border: 1px solid color-mix(in srgb, var(--success) 22%, var(--line)); border-radius: 9px; padding: 12px; background: color-mix(in srgb, var(--success) 6%, var(--surface)); }
 .privacy-callout p { margin: 0; color: var(--muted); font-size: 10px; }
