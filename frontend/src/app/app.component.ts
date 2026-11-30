@@ -118,6 +118,11 @@ export class AppComponent implements OnInit, OnDestroy {
     return remainingSeconds === 0 ? 'Goal reached' : `${this.formatDuration(remainingSeconds)} remaining`;
   }
 
+  get weeklyMaxSeconds(): number {
+    const values = this.dashboard?.weekly_app_usage?.map((item) => item.duration_seconds) ?? [];
+    return Math.max(1, ...values);
+  }
+
   get visiblePages(): Array<{ id: PageId; label: string; icon: string }> {
     return this.user?.role === 'admin'
       ? [...this.pages.slice(0, 6), { id: 'users', label: 'Users & roles', icon: 'UR' }, this.pages[6]]

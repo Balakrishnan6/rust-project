@@ -51,6 +51,7 @@ export interface DashboardData {
   network_sent_bytes: number;
   network_received_bytes: number;
   top_apps: Array<{ name: string; duration_seconds: number }>;
+  weekly_app_usage: Array<{ day: string; duration_seconds: number }>;
 }
 
 @Injectable({ providedIn: 'root' })

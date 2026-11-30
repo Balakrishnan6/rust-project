@@ -147,6 +147,23 @@
             </section>
           </div>
 
+          <section class="panel weekly-panel">
+            <div class="panel-heading"><div><h3>Last 7 days</h3><p>Daily foreground app usage</p></div><span class="panel-mark">WEEKLY</span></div>
+            @if (dashboard?.weekly_app_usage?.length) {
+              <div class="weekly-chart" role="img" aria-label="App usage for the last seven days">
+                @for (item of dashboard?.weekly_app_usage ?? []; track item.day) {
+                  <div class="weekly-column" [title]="formatDuration(item.duration_seconds)">
+                    <span class="weekly-duration">{{ formatDuration(item.duration_seconds) }}</span>
+                    <div class="weekly-bar-track"><span class="weekly-bar" [style.height.%]="(item.duration_seconds / weeklyMaxSeconds) * 100"></span></div>
+                    <strong>{{ item.day + 'T12:00:00' | date:'EEE' }}</strong>
+                  </div>
+                }
+              </div>
+            } @else {
+              <div class="empty-state compact-empty"><span class="empty-mark">7D</span><strong>No weekly activity yet</strong><p>Usage totals appear after tracking is recorded.</p></div>
+            }
+          </section>
+
           <section class="panel table-panel">
             <div class="panel-heading"><div><h3>Recent sessions</h3><p>{{ user.role === 'admin' ? 'Sessions across all accounts' : 'Your recent tracking history' }}</p></div><button class="text-button" type="button" (click)="navigate('sessions')">All sessions</button></div>
             @if (sessions.length) {

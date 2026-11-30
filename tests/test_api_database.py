@@ -1,4 +1,5 @@
 import unittest
+from datetime import date, timedelta
 
 from api_database import TrackerStore
 
@@ -34,6 +35,15 @@ class FakeConnection:
 
 
 class TrackerStoreTests(unittest.TestCase):
+    def test_weekly_app_usage_returns_seven_days(self):
+        connection = FakeConnection()
+        result = TrackerStore(connection).weekly_app_usage(29)
+        statement, params = connection.statements[-1]
+        today = date.today()
+        self.assertEqual(len(result), 7)
+        self.assertIn("GROUP BY usage_day", statement)
+        self.assertEqual(params, (29, today - timedelta(days=6), today))
+
     def test_first_registration_is_admin_and_later_registration_is_user(self):
         for is_first, expected_role in ((True, "admin"), (False, "user")):
             connection = FakeConnection(first_user=is_first)

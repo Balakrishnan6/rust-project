@@ -244,6 +244,7 @@ def dashboard(user=Depends(current_user)):
         "network_sent_bytes": data["network_sent_bytes"],
         "network_received_bytes": data["network_received_bytes"],
         "top_apps": data["apps"],
+        "weekly_app_usage": data["weekly_app_usage"],
     }
 
 

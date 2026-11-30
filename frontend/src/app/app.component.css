@@ -122,6 +122,13 @@
 .rank-number { color: var(--subtle); font-size: 9px; font-weight: 800; }
 .rank-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
 .rank-time { color: var(--muted); font-size: 11px; font-weight: 700; }
+.weekly-panel { margin-top: 15px; }
+.weekly-chart { display: grid; height: 190px; grid-template-columns: repeat(7, minmax(38px, 1fr)); align-items: end; gap: clamp(6px, 2vw, 18px); border-top: 1px solid var(--line); padding-top: 12px; }
+.weekly-column { display: grid; height: 155px; grid-template-rows: 24px 1fr 20px; justify-items: center; }
+.weekly-duration { color: var(--subtle); font-size: 9px; }
+.weekly-bar-track { display: flex; width: min(44px, 70%); height: 100%; align-items: end; overflow: hidden; border-radius: 7px 7px 3px 3px; background: var(--surface-raised); }
+.weekly-bar { width: 100%; min-height: 3px; border-radius: 7px 7px 3px 3px; background: var(--accent); transition: height .25s ease; }
+.weekly-column strong { align-self: end; color: var(--muted); font-size: 10px; }
 .table-panel { margin-top: 15px; }
 .table-wrap { width: 100%; overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; }

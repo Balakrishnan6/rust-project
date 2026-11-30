@@ -1,5 +1,5 @@
 import uuid
-from datetime import date
+from datetime import date, timedelta
 
 import psycopg
 
@@ -425,7 +425,33 @@ class TrackerStore:
             "network_sent_bytes": network[0],
             "network_received_bytes": network[1],
             "apps": apps[:5],
+            "weekly_app_usage": self.weekly_app_usage(user_id),
         }
+
+    def weekly_app_usage(self, user_id):
+        today = date.today()
+        start_day = today - timedelta(days=6)
+        rows = self.connection.execute(
+            """
+            SELECT usage_day, COALESCE(SUM(duration_seconds), 0)
+            FROM tracker_app_usage
+            WHERE user_id = %s AND usage_day BETWEEN %s AND %s
+            GROUP BY usage_day
+            ORDER BY usage_day
+            """,
+            (user_id, start_day, today),
+        ).fetchall()
+        totals = {row[0]: row[1] for row in rows}
+        return [
+            {
+                "day": (start_day + timedelta(days=index)).isoformat(),
+                "duration_seconds": totals.get(
+                    start_day + timedelta(days=index),
+                    0,
+                ),
+            }
+            for index in range(7)
+        ]
 
     def apps(self, user_id):
         return self.connection.execute(
