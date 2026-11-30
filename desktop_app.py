@@ -3,6 +3,7 @@
 import ctypes
 import os
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -21,7 +22,7 @@ from settings import (
 )
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 POLL_SECONDS = 2
 APP_USAGE_FLUSH_SECONDS = 15
 SYSTEM_SAMPLE_SECONDS = 60

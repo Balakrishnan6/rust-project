@@ -4,4 +4,7 @@ __pycache__/
 data/tasks.json
 node_modules/
 dist/
+dist_desktop/
+build/
 .angular/
+rust_backend/target/
